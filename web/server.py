@@ -14,7 +14,7 @@ from viethung_problem import CSP, DATA_FILE, load_houses
 from anhkiet_constraints import apply_node_consistency
 from duyhung_heuristics import MAX_CANDIDATES, keep_best_candidates
 from tuanhung_inference import arc_consistency
-from minhhien_solver import MAX_NODES, backtrack, suggest
+from minhhien_solver import MAX_NODES, suggest
 
 STATIC = Path(__file__).resolve().parent / "static"
 PORT = 8000
@@ -22,19 +22,14 @@ NODE_LIMIT = 1_000_000
 PRIORITIES = ("tiết kiệm", "rộng", "đáng tiền")
 MAX_PEOPLE = 5
 
-CONFIGS = [
-    ("Plain backtracking",      {"mrv": False, "lcv": False, "fc": False}),
-    ("+ Forward Checking",      {"mrv": False, "lcv": False, "fc": True}),
-    ("+ FC + MRV/Degree",       {"mrv": True,  "lcv": False, "fc": True}),
-    ("+ FC + MRV/Degree + LCV", {"mrv": True,  "lcv": True,  "fc": True}),
-]
-
 HOUSES = load_houses()
 TYPES = Counter(h["type"] for h in HOUSES.values())
 DISTRICTS = Counter(h["district"] for h in HOUSES.values())
 
 
 def load_details():
+    if not DATA_FILE.exists():
+        return {}
     with open(DATA_FILE, encoding="utf-8") as f:
         return {i: {"title": r["title"], "ward": r["ward"], "bathrooms": r["bathrooms"]}
                 for i, r in enumerate(csv.DictReader(f))}
@@ -114,7 +109,7 @@ def build(request):
 
 def house_info(csp, var, house_id):
     h = HOUSES[house_id]
-    return {"person": var, **h, **DETAILS[house_id], "cost": round(csp.cost(house_id), 3)}
+    return {"person": var, **h, **DETAILS.get(house_id, {"title": "", "ward": "", "bathrooms": ""}), "cost": round(csp.cost(house_id), 3)}
 
 
 def solve(body):
@@ -154,22 +149,6 @@ def solve(body):
     }
 
 
-def compare(body):
-    request = parse_request(body)
-    runs = []
-    for name, options in CONFIGS:
-        csp, steps = build(request)
-        stats = LimitedStats(nodes=0, backtracks=0, pruned=0)
-        start = time.perf_counter()
-        try:
-            result, status = backtrack({}, csp, options, stats), "done"
-        except NodeLimitReached:
-            result, status = None, "limit"
-        runs.append({"name": name, "status": status, "found": result is not None,
-                     "ms": round((time.perf_counter() - start) * 1000, 1), **stats})
-    return {"runs": runs, "steps": steps, "node_limit": NODE_LIMIT}
-
-
 def meta():
     return {
         "houses": len(HOUSES),
@@ -198,7 +177,7 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        routes = {"/api/solve": solve, "/api/compare": compare}
+        routes = {"/api/solve": solve}
         if self.path not in routes:
             return self.send_json(404, {"error": "Not found."})
         try:
